@@ -1,0 +1,1262 @@
+{\rtf1\ansi\ansicpg1252\cocoartf2868
+\cocoatextscaling0\cocoaplatform0{\fonttbl\f0\fswiss\fcharset0 Helvetica;}
+{\colortbl;\red255\green255\blue255;}
+{\*\expandedcolortbl;;}
+\margl1440\margr1440\vieww11520\viewh8400\viewkind0
+\pard\tx720\tx1440\tx2160\tx2880\tx3600\tx4320\tx5040\tx5760\tx6480\tx7200\tx7920\tx8640\pardirnatural\partightenfactor0
+
+\f0\fs24 \cf0 -- \uc0\u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \
+-- EXTENSIONS\
+-- \uc0\u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \
+create extension if not exists "uuid-ossp";\
+create extension if not exists "pg_trgm";      -- trigram search\
+create extension if not exists "vector";        -- pgvector for future semantic search\
+\
+-- \uc0\u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \
+-- ENUMS\
+-- \uc0\u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \
+create type user_role        as enum ('innovator', 'seeker', 'connector');\
+create type problem_status   as enum ('open', 'matched', 'in_progress', 'resolved', 'closed');\
+create type urgency_level    as enum ('low', 'medium', 'high', 'critical');\
+create type response_type    as enum ('solution', 'interest', 'question', 'referral_note');\
+create type response_status  as enum ('pending', 'reviewing', 'accepted', 'rejected');\
+create type referral_status  as enum ('pending', 'introduced', 'matched', 'rejected', 'rewarded');\
+create type rep_event_type   as enum ('solution_accepted','problem_upvote','referral_matched',\
+                                      'endorsement_received','profile_verified','streak_bonus',\
+                                      'first_post','connector_close','decay');\
+create type tag_category     as enum ('skill', 'industry', 'domain', 'technology', 'geography');\
+\
+\
+-- \uc0\u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \
+-- CORE: USERS\
+-- \uc0\u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \
+create table users (\
+  id               uuid primary key default uuid_generate_v4(),\
+  email            text unique not null,\
+  phone            text unique,\
+  password_hash    text,                        -- null if OAuth-only\
+  is_verified      boolean not null default false,\
+  is_active        boolean not null default true,\
+  locale           text not null default 'en',\
+  timezone         text not null default 'UTC',\
+  last_seen_at     timestamptz,\
+  created_at       timestamptz not null default now(),\
+  updated_at       timestamptz not null default now()\
+);\
+\
+\
+-- \uc0\u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \
+-- CORE: PROFILES  (role-specific via jsonb)\
+-- \uc0\u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \
+create table profiles (\
+  id                  uuid primary key default uuid_generate_v4(),\
+  user_id             uuid not null references users(id) on delete cascade,\
+  role                user_role not null,\
+  display_name        text not null,\
+  avatar_url          text,\
+  bio                 text,\
+  location            text,\
+  website_url         text,\
+\
+  -- Reputation (pre-computed, updated on write)\
+  reputation_score    int not null default 0,\
+  solutions_count     int not null default 0,\
+  referrals_count     int not null default 0,\
+  endorsements_count  int not null default 0,\
+\
+  -- role_meta stores role-specific fields:\
+  -- innovator: \{ portfolio_url, availability, hourly_rate, open_to_collab \}\
+  -- seeker:    \{ org_name, org_size, budget_range, problem_count \}\
+  -- connector: \{ network_size, industries_focus[], success_rate \}\
+  role_meta           jsonb not null default '\{\}',\
+\
+  verified_at         timestamptz,\
+  created_at          timestamptz not null default now(),\
+  updated_at          timestamptz not null default now(),\
+\
+  constraint profiles_user_role_unique unique (user_id, role)  -- one profile per role\
+);\
+\
+\
+-- \uc0\u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \
+-- CONTENT: PROBLEMS\
+-- \uc0\u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \
+create table problems (\
+  id              uuid primary key default uuid_generate_v4(),\
+  author_id       uuid not null references users(id) on delete restrict,\
+  title           text not null,\
+  description     text not null,\
+  status          problem_status not null default 'open',\
+  urgency         urgency_level not null default 'medium',\
+\
+  -- Counters (denormalized for fast feed queries)\
+  upvote_count    int not null default 0,\
+  response_count  int not null default 0,\
+  view_count      int not null default 0,\
+  referral_count  int not null default 0,\
+\
+  is_public       boolean not null default true,\
+  is_featured     boolean not null default false,\
+  resolved_by     uuid references users(id),\
+  resolved_at     timestamptz,\
+  expires_at      timestamptz,                  -- auto-close after N days\
+\
+  -- pgvector embedding for semantic matching (1536-dim for OpenAI ada-002)\
+  embedding       vector(1536),\
+\
+  created_at      timestamptz not null default now(),\
+  updated_at      timestamptz not null default now()\
+);\
+\
+\
+-- \uc0\u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \
+-- CONTENT: RESPONSES  (solutions / interest)\
+-- \uc0\u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \
+create table responses (\
+  id            uuid primary key default uuid_generate_v4(),\
+  problem_id    uuid not null references problems(id) on delete cascade,\
+  responder_id  uuid not null references users(id) on delete restrict,\
+  type          response_type not null,\
+  body          text not null,\
+  status        response_status not null default 'pending',\
+  upvote_count  int not null default 0,\
+  is_accepted   boolean not null default false,\
+  referred_by   uuid references users(id),     -- connector who brought this responder in\
+  created_at    timestamptz not null default now(),\
+  updated_at    timestamptz not null default now(),\
+\
+  constraint one_accepted_per_problem\
+    exclude using btree (problem_id with =) where (is_accepted = true)\
+);\
+\
+\
+-- \uc0\u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \
+-- SOCIAL: REFERRALS  (connector chain tree)\
+-- \uc0\u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \
+create table referrals (\
+  id                uuid primary key default uuid_generate_v4(),\
+  connector_id      uuid not null references users(id) on delete restrict,\
+  innovator_id      uuid not null references users(id) on delete restrict,\
+  problem_id        uuid not null references problems(id) on delete cascade,\
+  parent_referral_id uuid references referrals(id),  -- enables tree traversal\
+\
+  status            referral_status not null default 'pending',\
+  note              text,\
+  depth             int not null default 0,          -- hops from origin connector\
+  reputation_earned int not null default 0,\
+\
+  matched_at        timestamptz,\
+  created_at        timestamptz not null default now(),\
+  updated_at        timestamptz not null default now(),\
+\
+  constraint referrals_no_self check (connector_id <> innovator_id),\
+  constraint referrals_unique unique (connector_id, innovator_id, problem_id)\
+);\
+\
+\
+-- \uc0\u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \
+-- CONTENT: MESSAGES  (threaded DMs)\
+-- \uc0\u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \
+create table messages (\
+  id            uuid primary key default uuid_generate_v4(),\
+  sender_id     uuid not null references users(id) on delete restrict,\
+  recipient_id  uuid not null references users(id) on delete restrict,\
+  thread_id     uuid not null,                 -- app-generated stable thread key\
+  problem_id    uuid references problems(id),  -- optional context link\
+  body          text not null,\
+  is_read       boolean not null default false,\
+  read_at       timestamptz,\
+  created_at    timestamptz not null default now(),\
+\
+  constraint messages_no_self check (sender_id <> recipient_id)\
+);\
+\
+\
+-- \uc0\u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \
+-- SOCIAL: ENDORSEMENTS / REPUTATION\
+-- \uc0\u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \
+create table endorsements (\
+  id            uuid primary key default uuid_generate_v4(),\
+  endorser_id   uuid not null references users(id) on delete restrict,\
+  endorsed_id   uuid not null references users(id) on delete restrict,\
+  tag_id        uuid not null references tags(id),\
+  context_type  text,     -- 'problem' | 'response' | 'referral' \'97 what prompted it\
+  context_id    uuid,     -- FK to the triggering entity (polymorphic)\
+  note          text,\
+  weight        int not null default 1,         -- future: 1\'965 star weighting\
+  created_at    timestamptz not null default now(),\
+\
+  constraint endorsements_no_self check (endorser_id <> endorsed_id),\
+  constraint endorsements_unique unique (endorser_id, endorsed_id, tag_id, context_id)\
+);\
+\
+create table reputation_events (\
+  id            uuid primary key default uuid_generate_v4(),\
+  user_id       uuid not null references users(id) on delete cascade,\
+  event_type    rep_event_type not null,\
+  delta         int not null,                   -- positive or negative\
+  balance_after int not null,\
+  source_type   text,                           -- 'response' | 'referral' | 'endorsement'\
+  source_id     uuid,\
+  description   text,\
+  created_at    timestamptz not null default now()\
+);\
+\
+\
+-- \uc0\u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \
+-- TAXONOMY: TAGS\
+-- \uc0\u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \
+create table tags (\
+  id           uuid primary key default uuid_generate_v4(),\
+  name         text unique not null,\
+  slug         text unique not null,\
+  category     tag_category not null,\
+  usage_count  int not null default 0,\
+  is_featured  boolean not null default false,\
+  created_at   timestamptz not null default now()\
+);\
+\
+-- Polymorphic join table \'97 tags apply to problems, profiles, responses\
+create table tag_assignments (\
+  id           uuid primary key default uuid_generate_v4(),\
+  tag_id       uuid not null references tags(id) on delete cascade,\
+  entity_type  text not null,                   -- 'problem' | 'profile' | 'response'\
+  entity_id    uuid not null,\
+  created_at   timestamptz not null default now(),\
+\
+  constraint tag_assignments_unique unique (tag_id, entity_type, entity_id)\
+);\
+\
+\
+-- \uc0\u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \
+-- AUDIT: ACTIVITY LOG\
+-- \uc0\u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \
+create table activity_log (\
+  id           uuid primary key default uuid_generate_v4(),\
+  actor_id     uuid references users(id) on delete set null,\
+  action       text not null,                   -- 'problem.create' | 'referral.matched' etc.\
+  entity_type  text,\
+  entity_id    uuid,\
+  metadata     jsonb not null default '\{\}',\
+  ip_address   inet,\
+  user_agent   text,\
+  created_at   timestamptz not null default now()\
+) partition by range (created_at);             -- partition by month for scale\
+\
+create table activity_log_2025_01 partition of activity_log\
+  for values from ('2025-01-01') to ('2025-02-01');\
+\
+-- \uc0\u9472 \u9472 \u9472  users \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \
+create index idx_users_email      on users(email);\
+create index idx_users_last_seen  on users(last_seen_at desc);\
+\
+-- \uc0\u9472 \u9472 \u9472  profiles \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \
+create index idx_profiles_user    on profiles(user_id);\
+create index idx_profiles_role    on profiles(role);\
+create index idx_profiles_rep     on profiles(reputation_score desc);\
+-- GIN for role_meta JSONB queries (e.g. filter innovators by availability)\
+create index idx_profiles_meta    on profiles using gin(role_meta);\
+\
+-- \uc0\u9472 \u9472 \u9472  problems (the hot path) \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \
+create index idx_problems_author   on problems(author_id);\
+create index idx_problems_status   on problems(status) where status = 'open';\
+create index idx_problems_feed     on problems(is_public, status, created_at desc);\
+create index idx_problems_featured on problems(is_featured) where is_featured = true;\
+create index idx_problems_urgency  on problems(urgency, created_at desc);\
+-- Full-text search on title + description\
+create index idx_problems_fts on problems\
+  using gin(to_tsvector('english', title || ' ' || description));\
+-- Semantic search via pgvector (HNSW \'97 fast approximate NN)\
+create index idx_problems_embedding on problems\
+  using hnsw(embedding vector_cosine_ops) with (m = 16, ef_construction = 64);\
+\
+-- \uc0\u9472 \u9472 \u9472  responses \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \
+create index idx_responses_problem   on responses(problem_id, created_at desc);\
+create index idx_responses_responder on responses(responder_id);\
+create index idx_responses_accepted  on responses(problem_id) where is_accepted = true;\
+\
+-- \uc0\u9472 \u9472 \u9472  referrals \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \
+create index idx_referrals_connector on referrals(connector_id);\
+create index idx_referrals_innovator on referrals(innovator_id);\
+create index idx_referrals_problem   on referrals(problem_id);\
+create index idx_referrals_parent    on referrals(parent_referral_id);\
+create index idx_referrals_status    on referrals(status, created_at desc);\
+\
+-- \uc0\u9472 \u9472 \u9472  messages \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \
+create index idx_messages_thread     on messages(thread_id, created_at asc);\
+create index idx_messages_recipient  on messages(recipient_id, is_read) where is_read = false;\
+\
+-- \uc0\u9472 \u9472 \u9472  endorsements \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \
+create index idx_endorsements_endorsed on endorsements(endorsed_id, tag_id);\
+create index idx_endorsements_endorser on endorsements(endorser_id);\
+\
+-- \uc0\u9472 \u9472 \u9472  reputation_events \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \
+create index idx_rep_events_user on reputation_events(user_id, created_at desc);\
+create index idx_rep_events_type on reputation_events(event_type, created_at desc);\
+\
+-- \uc0\u9472 \u9472 \u9472  tag_assignments \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \
+create index idx_tag_assign_entity on tag_assignments(entity_type, entity_id);\
+create index idx_tag_assign_tag    on tag_assignments(tag_id);\
+\
+-- \uc0\u9472 \u9472 \u9472  activity_log \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \
+create index idx_activity_actor  on activity_log(actor_id, created_at desc);\
+create index idx_activity_entity on activity_log(entity_type, entity_id, created_at desc);\
+\
+-- \uc0\u9472 \u9472 \u9472  trigram indexes (autocomplete) \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \
+create index idx_tags_trgm    on tags using gin(name gin_trgm_ops);\
+create index idx_profiles_trgm on profiles using gin(display_name gin_trgm_ops);\
+\
+// lib/matching/engine.ts\
+// \uc0\u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \
+// Innovator Connect \'97 Matching Algorithm  (production TypeScript)\
+// \uc0\u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \
+\
+/* \uc0\u9472 \u9472  Types \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472  */\
+\
+export type Role = 'innovator' | 'seeker' | 'connector';\
+export type Urgency = 'low' | 'medium' | 'high' | 'critical';\
+\
+export interface Profile \{\
+  id: string;\
+  role: Role;\
+  tags: string[];          // skill tags\
+  industries: string[];    // industry tags\
+  keywords: string[];      // extracted from bio + portfolio\
+  reputationScore: number;\
+  activityEvents: ActivityEvent[];\
+  availability: 'high' | 'medium' | 'low';\
+\}\
+\
+export interface Problem \{\
+  id: string;\
+  authorId: string;\
+  tags: string[];\
+  industries: string[];\
+  keywords: string[];      // extracted from title + description\
+  urgency: Urgency;\
+  createdAt: Date;\
+  viewCount: number;\
+  responseCount: number;\
+\}\
+\
+export interface ActivityEvent \{\
+  type: 'solution_posted' | 'referral_made' | 'endorsement_given' | 'problem_responded';\
+  occurredAt: Date;\
+  weight: number;          // event importance multiplier\
+\}\
+\
+export interface MatchResult \{\
+  candidateId: string;\
+  finalScore: number;      // 0\'96100\
+  rawScore: number;        // pre-gem-boost\
+  isHiddenGem: boolean;\
+  signals: SignalBreakdown;\
+  rank: number;\
+\}\
+\
+export interface SignalBreakdown \{\
+  skillMatch:       number;   // 0\'961\
+  industryMatch:    number;   // 0\'961\
+  problemRelevance: number;   // 0\'961\
+  activityLevel:    number;   // 0\'961\
+  reputation:       number;   // 0\'961\
+  urgencyFit:       number;   // 0\'961\
+\}\
+\
+export interface WeightConfig \{\
+  skillMatch:       number;   // default 0.40\
+  industryMatch:    number;   // default 0.20\
+  problemRelevance: number;   // default 0.15\
+  activityLevel:    number;   // default 0.10\
+  reputation:       number;   // default 0.10\
+  urgencyFit:       number;   // default 0.05\
+\}\
+\
+export const DEFAULT_WEIGHTS: WeightConfig = \{\
+  skillMatch:       0.40,\
+  industryMatch:    0.20,\
+  problemRelevance: 0.15,\
+  activityLevel:    0.10,\
+  reputation:       0.10,\
+  urgencyFit:       0.05,\
+\};\
+\
+\
+/* \uc0\u9472 \u9472  1. Tag Similarity \'97 Jaccard coefficient \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472  */\
+//\
+// Jaccard: |A \uc0\u8745  B| / |A \u8746  B|\
+// Best for sparse categorical sets (tags). O(n + m).\
+\
+export function jaccardSimilarity(a: string[], b: string[]): number \{\
+  if (!a.length && !b.length) return 1;\
+  if (!a.length || !b.length) return 0;\
+\
+  const setA = new Set(a.map(s => s.toLowerCase()));\
+  const setB = new Set(b.map(s => s.toLowerCase()));\
+\
+  let intersection = 0;\
+  for (const x of setA) if (setB.has(x)) intersection++;\
+\
+  const union = new Set([...setA, ...setB]).size;\
+  return intersection / union;\
+\}\
+\
+\
+/* \uc0\u9472 \u9472  2. Keyword Similarity \'97 TF-IDF Cosine \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472  */\
+//\
+// Cosine(P, C) = (P \'b7 C) / (\uc0\u8214 P\u8214  \'b7 \u8214 C\u8214 )\
+// TF-IDF weighting penalises ubiquitous terms (e.g. "solution")\
+// and rewards rare, domain-specific terms.\
+\
+const STOPWORDS = new Set([\
+  'the','a','an','and','or','but','in','on','at','to','for','of',\
+  'with','by','from','is','it','this','that','are','was','we','our',\
+  'have','has','be','been','can','will','how','what','which','where',\
+]);\
+\
+function tokenise(text: string): string[] \{\
+  return text\
+    .toLowerCase()\
+    .replace(/[^a-z0-9\\s]/g, ' ')\
+    .split(/\\s+/)\
+    .filter(t => t.length > 2 && !STOPWORDS.has(t));\
+\}\
+\
+function buildTfVector(tokens: string[]): Map<string, number> \{\
+  const counts = new Map<string, number>();\
+  for (const t of tokens) counts.set(t, (counts.get(t) ?? 0) + 1);\
+  // Normalise by doc length (TF)\
+  const total = tokens.length || 1;\
+  for (const [k, v] of counts) counts.set(k, v / total);\
+  return counts;\
+\}\
+\
+export function cosineSimilarity(tokensA: string[], tokensB: string[]): number \{\
+  if (!tokensA.length || !tokensB.length) return 0;\
+\
+  const vecA = buildTfVector(tokensA);\
+  const vecB = buildTfVector(tokensB);\
+\
+  let dot = 0, magA = 0, magB = 0;\
+  const vocab = new Set([...vecA.keys(), ...vecB.keys()]);\
+\
+  for (const term of vocab) \{\
+    const a = vecA.get(term) ?? 0;\
+    const b = vecB.get(term) ?? 0;\
+    dot  += a * b;\
+    magA += a * a;\
+    magB += b * b;\
+  \}\
+\
+  if (magA === 0 || magB === 0) return 0;\
+  return dot / Math.sqrt(magA * magB);\
+\}\
+\
+export function keywordSimilarity(textA: string[], textB: string[]): number \{\
+  const a = textA.flatMap(tokenise);\
+  const b = textB.flatMap(tokenise);\
+  // Scale up cosine (typically <0.5 for distinct docs) and clamp\
+  return Math.min(1, cosineSimilarity(a, b) * 2.5);\
+\}\
+\
+\
+/* \uc0\u9472 \u9472  3. Activity Decay \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472  */\
+//\
+// Exponential decay: event_value \'d7 e^(\uc0\u8722 \u955  \'d7 days_ago)\
+// \uc0\u955  = 0.05 \u8594  half-life \u8776  14 days. Rewards recency over volume.\
+\
+const DECAY_LAMBDA = 0.05;\
+const MS_PER_DAY   = 86_400_000;\
+\
+export function activityScore(events: ActivityEvent[], now = new Date()): number \{\
+  if (!events.length) return 0;\
+\
+  const decayedSum = events.reduce((acc, ev) => \{\
+    const daysAgo = (now.getTime() - ev.occurredAt.getTime()) / MS_PER_DAY;\
+    return acc + ev.weight * Math.exp(-DECAY_LAMBDA * daysAgo);\
+  \}, 0);\
+\
+  // Sigmoid-normalise to [0, 1]; scale chosen so 20 weighted events \uc0\u8776  0.9\
+  return 1 - Math.exp(-decayedSum / 20);\
+\}\
+\
+\
+/* \uc0\u9472 \u9472  4. Reputation Normalisation \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472  */\
+//\
+// Log-normalise so a user with 10k rep doesn't dominate over 5k.\
+// log1p(x) / log1p(max) maps [0, max] \uc0\u8594  [0, 1] concavely.\
+\
+export function normaliseReputation(score: number, cohortMax: number): number \{\
+  if (cohortMax <= 0) return 0;\
+  return Math.log1p(score) / Math.log1p(cohortMax);\
+\}\
+\
+\
+/* \uc0\u9472 \u9472  5. Urgency Fit \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472  */\
+//\
+// Combines problem urgency with candidate availability.\
+// A highly-available candidate scores higher for critical problems.\
+\
+const URGENCY_MAP: Record<Urgency, number> = \{\
+  low:      0.40,\
+  medium:   0.70,\
+  high:     1.00,\
+  critical: 1.00,\
+\};\
+\
+const AVAILABILITY_MAP: Record<string, number> = \{\
+  high:   1.0,\
+  medium: 0.6,\
+  low:    0.3,\
+\};\
+\
+export function urgencyFit(problemUrgency: Urgency, candidateAvailability: string): number \{\
+  return (URGENCY_MAP[problemUrgency] ?? 0.5) * (AVAILABILITY_MAP[candidateAvailability] ?? 0.5);\
+\}\
+\
+\
+/* \uc0\u9472 \u9472  6. Hidden Gems Logic \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472  */\
+//\
+// Surfaces high-skill-match candidates who are under-represented\
+// in reputation rankings (new users, returning experts, etc.).\
+// Conditions:\
+//   - Skill match \uc0\u8805  0.70  (strong domain fit)\
+//   - Reputation < 40th percentile of cohort\
+//   - Not already in top 3 by raw score\
+// Boost: +15 points (uncapped to reward discovery)\
+\
+function percentile40(reps: number[]): number \{\
+  const sorted = [...reps].sort((a, b) => a - b);\
+  return sorted[Math.floor(sorted.length * 0.4)] ?? 0;\
+\}\
+\
+export function isHiddenGem(\
+  skillScore: number,\
+  reputationScore: number,\
+  p40Rep: number,\
+  rawRank: number,\
+): boolean \{\
+  return skillScore >= 0.70 && reputationScore < p40Rep && rawRank > 3;\
+\}\
+\
+const GEM_BOOST = 15;\
+\
+\
+/* \uc0\u9472 \u9472  7. Core Scoring Function \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472  */\
+\
+export function scoreCandidate(\
+  candidate: Profile,\
+  problem:   Problem,\
+  cohortMaxRep: number,\
+  weights: WeightConfig = DEFAULT_WEIGHTS,\
+): \{ signals: SignalBreakdown; rawScore: number \} \{\
+  const signals: SignalBreakdown = \{\
+    skillMatch:       jaccardSimilarity(candidate.tags, problem.tags),\
+    industryMatch:    jaccardSimilarity(candidate.industries, problem.industries),\
+    problemRelevance: keywordSimilarity(candidate.keywords, problem.keywords),\
+    activityLevel:    activityScore(candidate.activityEvents),\
+    reputation:       normaliseReputation(candidate.reputationScore, cohortMaxRep),\
+    urgencyFit:       urgencyFit(problem.urgency, candidate.availability),\
+  \};\
+\
+  const rawScore = (\
+    signals.skillMatch       * weights.skillMatch       +\
+    signals.industryMatch    * weights.industryMatch    +\
+    signals.problemRelevance * weights.problemRelevance +\
+    signals.activityLevel    * weights.activityLevel    +\
+    signals.reputation       * weights.reputation       +\
+    signals.urgencyFit       * weights.urgencyFit\
+  ) * 100; // \uc0\u8594  0\'96100\
+\
+  return \{ signals, rawScore \};\
+\}\
+\
+\
+/* \uc0\u9472 \u9472  8. Match Engine \'97 full ranking pipeline \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472  */\
+\
+export interface MatchEngineOptions \{\
+  weights?: WeightConfig;\
+  limit?: number;\
+  minScore?: number;       // filter out below this threshold (default 20)\
+  includeGems?: boolean;   // default true\
+\}\
+\
+export function rankCandidates(\
+  candidates: Profile[],\
+  problem:    Problem,\
+  options:    MatchEngineOptions = \{\},\
+): MatchResult[] \{\
+  const \{\
+    weights     = DEFAULT_WEIGHTS,\
+    limit       = 20,\
+    minScore    = 20,\
+    includeGems = true,\
+  \} = options;\
+\
+  if (!candidates.length) return [];\
+\
+  const cohortMaxRep = Math.max(...candidates.map(c => c.reputationScore));\
+  const p40Rep       = percentile40(candidates.map(c => c.reputationScore));\
+\
+  // Phase 1: score all candidates\
+  const scored = candidates.map(c => \{\
+    const \{ signals, rawScore \} = scoreCandidate(c, problem, cohortMaxRep, weights);\
+    return \{ candidateId: c.id, signals, rawScore \};\
+  \});\
+\
+  // Phase 2: sort by raw score to establish raw rank\
+  scored.sort((a, b) => b.rawScore - a.rawScore);\
+\
+  // Phase 3: apply gem boost and compute final score\
+  const results: MatchResult[] = scored.map((s, idx) => \{\
+    const candidate  = candidates.find(c => c.id === s.candidateId)!;\
+    const gemCheck   = includeGems && isHiddenGem(\
+      s.signals.skillMatch,\
+      candidate.reputationScore,\
+      p40Rep,\
+      idx + 1,\
+    );\
+    const finalScore = Math.min(100, Math.round(s.rawScore + (gemCheck ? GEM_BOOST : 0)));\
+\
+    return \{\
+      candidateId:  s.candidateId,\
+      finalScore,\
+      rawScore:     Math.round(s.rawScore),\
+      isHiddenGem:  gemCheck,\
+      signals:      s.signals,\
+      rank:         0, // assigned after re-sort\
+    \};\
+  \});\
+\
+  // Phase 4: re-sort by final score (gem boost can change rank)\
+  results.sort((a, b) => b.finalScore - a.finalScore);\
+  results.forEach((r, i) => \{ r.rank = i + 1; \});\
+\
+  // Phase 5: filter + limit\
+  return results\
+    .filter(r => r.finalScore >= minScore)\
+    .slice(0, limit);\
+\}\
+\
+\
+/* \uc0\u9472 \u9472  9. Role-specific match surfaces \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472  */\
+\
+// Seekers \uc0\u8594  find best innovators for their problem\
+export function matchInnovatorsToSeeker(\
+  innovators: Profile[],\
+  problem:    Problem,\
+  opts?:      MatchEngineOptions,\
+): MatchResult[] \{\
+  return rankCandidates(innovators, problem, opts);\
+\}\
+\
+// Innovators \uc0\u8594  find best-fit problems from the feed\
+export function matchProblemsToInnovator(\
+  innovator: Profile,\
+  problems:  Problem[],\
+  opts?:     MatchEngineOptions,\
+): Array<\{ problem: Problem; score: number; signals: SignalBreakdown \}> \{\
+  // We flip: treat the innovator as the "query" and each problem as a "candidate"\
+  const fakeCandidates: Profile[] = problems.map(p => (\{\
+    id:              p.id,\
+    role:            'seeker' as Role,\
+    tags:            p.tags,\
+    industries:      p.industries,\
+    keywords:        p.keywords,\
+    reputationScore: p.viewCount + p.responseCount * 2,   // proxy for problem quality\
+    activityEvents:  [],\
+    availability:    p.urgency === 'critical' || p.urgency === 'high' ? 'high' : 'medium',\
+  \}));\
+\
+  const fakeQuery: Problem = \{\
+    id:            'query',\
+    authorId:      innovator.id,\
+    tags:          innovator.tags,\
+    industries:    innovator.industries,\
+    keywords:      innovator.keywords,\
+    urgency:       'medium',\
+    createdAt:     new Date(),\
+    viewCount:     0,\
+    responseCount: 0,\
+  \};\
+\
+  const ranked = rankCandidates(fakeCandidates, fakeQuery, opts);\
+  return ranked.map(r => (\{\
+    problem:  problems.find(p => p.id === r.candidateId)!,\
+    score:    r.finalScore,\
+    signals:  r.signals,\
+  \}));\
+\}\
+\
+// Connectors \uc0\u8594  find referral opportunities\
+export interface ConnectorOpportunity \{\
+  problem:        Problem;\
+  innovator:      Profile;\
+  combinedScore:  number;\
+  matchScore:     number;\
+  repDelta:       number;    // how much rep connector earns if successful\
+\}\
+\
+export function matchConnectorOpportunities(\
+  connector:    Profile,\
+  innovators:   Profile[],\
+  problems:     Problem[],\
+  limit         = 10,\
+): ConnectorOpportunity[] \{\
+  const opportunities: ConnectorOpportunity[] = [];\
+\
+  for (const problem of problems) \{\
+    // Connector's own tag overlap with this problem domain\
+    const connectorRelevance = jaccardSimilarity(connector.tags, problem.tags);\
+    if (connectorRelevance < 0.15) continue;   // skip unrelated domains\
+\
+    // Rank innovators for this problem\
+    const ranked = rankCandidates(innovators, problem, \{ limit: 3 \});\
+\
+    for (const match of ranked) \{\
+      if (match.finalScore < 50) continue;     // only refer strong fits\
+      const innovator = innovators.find(i => i.id === match.candidateId)!;\
+\
+      // Opportunity score = match strength \'d7 connector relevance\
+      const combinedScore = Math.round(match.finalScore * connectorRelevance);\
+      // Rep reward: higher for hidden gems (discovery bonus) + problem urgency\
+      const urgencyMult = URGENCY_MAP[problem.urgency] ?? 0.5;\
+      const gemMult     = match.isHiddenGem ? 1.5 : 1.0;\
+      const repDelta    = Math.round(50 * urgencyMult * gemMult);\
+\
+      opportunities.push(\{\
+        problem,\
+        innovator,\
+        combinedScore,\
+        matchScore: match.finalScore,\
+        repDelta,\
+      \});\
+    \}\
+  \}\
+\
+  return opportunities\
+    .sort((a, b) => b.combinedScore - a.combinedScore)\
+    .slice(0, limit);\
+\}\
+\
+\
+/* \uc0\u9472 \u9472  10. Suggested Matches \'97 curated surface layer \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472 \u9472  */\
+\
+export interface SuggestedMatchSection \{\
+  label:    string;\
+  reason:   string;\
+  results:  MatchResult[];\
+\}\
+\
+export function buildSuggestedMatches(\
+  candidates: Profile[],\
+  problem:    Problem,\
+): SuggestedMatchSection[] \{\
+  const all = rankCandidates(candidates, problem, \{ limit: 50, minScore: 0 \});\
+\
+  return [\
+    \{\
+      label:   'Top matches',\
+      reason:  'Highest combined signal score for this problem',\
+      results: all.filter(r => !r.isHiddenGem).slice(0, 5),\
+    \},\
+    \{\
+      label:   'Hidden gems',\
+      reason:  'Strong skill fit, lower reputation \'97 fresh or returning contributors',\
+      results: all.filter(r => r.isHiddenGem).slice(0, 3),\
+    \},\
+    \{\
+      label:   'Fastest available',\
+      reason:  'High availability match for urgent problems',\
+      results: all\
+        .filter(r => r.signals.urgencyFit >= 0.8)\
+        .sort((a, b) => b.signals.urgencyFit - a.signals.urgencyFit)\
+        .slice(0, 3),\
+    \},\
+  ].filter(s => s.results.length > 0);\
+\}\
+\
+// lib/reputation/score.ts\
+\
+export interface ReputationSignals \{\
+  endorsements:  number;   // 0\'961: peer skill verification strength\
+  matchOutcomes: number;   // 0\'961: accepted solution / closed problem rate\
+  activityLevel: number;   // 0\'961: recency-decayed event density\
+  accountAge:    number;   // 0\'961: log-normalised days since join\
+  networkReach:  number;   // 0\'961: size of problem+connector graph (connector only)\
+  recency:       number;   // 0\'961: exponential decay of last meaningful action\
+\}\
+\
+export interface WeightConfig \{\
+  endorsements:  number;   // default 0.30\
+  matchOutcomes: number;   // default 0.35\
+  activityLevel: number;   // default 0.15\
+  accountAge:    number;   // default 0.10\
+  networkReach:  number;   // default 0.05\
+  recency:       number;   // default 0.05\
+\}\
+\
+export const DEFAULT_WEIGHTS: WeightConfig = \{\
+  endorsements:  0.30,\
+  matchOutcomes: 0.35,\
+  activityLevel: 0.15,\
+  accountAge:    0.10,\
+  networkReach:  0.05,\
+  recency:       0.05,\
+\};\
+\
+// Exponential decay: half-life = 21 days by default\
+const DECAY_LAMBDA = Math.log(2) / 21;\
+const SCORE_SCALE  = 4000;\
+\
+export function computeScore(\
+  signals: ReputationSignals,\
+  weights: WeightConfig = DEFAULT_WEIGHTS\
+): number \{\
+  const raw =\
+    signals.endorsements  * weights.endorsements  +\
+    signals.matchOutcomes * weights.matchOutcomes +\
+    signals.activityLevel * weights.activityLevel +\
+    signals.accountAge    * weights.accountAge    +\
+    signals.networkReach  * weights.networkReach  +\
+    signals.recency       * weights.recency;\
+\
+  return Math.round(raw * SCORE_SCALE);\
+\}\
+\
+// Log-normalise for display comparisons \'97 suppresses outlier dominance\
+export function logNorm(score: number): number \{\
+  return Math.log1p(score) / Math.log1p(SCORE_SCALE);\
+\}\
+\
+// Decay factor for a single event N days old\
+export function decayFactor(daysAgo: number): number \{\
+  return Math.exp(-DECAY_LAMBDA * daysAgo);\
+\}\
+\
+// lib/reputation/endorsements.ts\
+\
+interface Endorsement \{\
+  endorserId:   string;\
+  endorsedId:   string;\
+  tagId:        string;\
+  endorserScore: number;\
+  createdAt:    Date;\
+\}\
+\
+export function endorsementSignal(\
+  endorsements: Endorsement[],\
+  now = new Date()\
+): number \{\
+  if (!endorsements.length) return 0;\
+\
+  const ENDORSER_WEIGHT_CAP = 0.25; // one endorser can't dominate\
+\
+  const weighted = endorsements.reduce((acc, e) => \{\
+    const daysAgo = (now.getTime() - e.createdAt.getTime()) / 86_400_000;\
+    const decay   = Math.exp(-DECAY_LAMBDA * daysAgo);\
+    const endorserNorm = Math.min(ENDORSER_WEIGHT_CAP, logNorm(e.endorserScore));\
+    return acc + decay * (0.5 + endorserNorm); // base 0.5 + endorser quality\
+  \}, 0);\
+\
+  // Sigmoid-compress: 10 quality endorsements \uc0\u8594  ~0.85\
+  return 1 - Math.exp(-weighted / 8);\
+\}\
+\
+// lib/reputation/connector.ts\
+\
+interface ReferralRecord \{\
+  referralId:       string;\
+  depth:            number;     // hops from origin connector\
+  status:           'pending' | 'introduced' | 'matched' | 'rejected' | 'rewarded';\
+  problemUrgency:   string;\
+  createdAt:        Date;\
+  matchedAt?:       Date;\
+\}\
+\
+export function connectorCredibility(referrals: ReferralRecord[], now = new Date()): number \{\
+  if (!referrals.length) return 0;\
+\
+  let score = 0;\
+  const DEPTH_DISCOUNT = [1.0, 0.7, 0.4]; // credit halved after 2 hops\
+\
+  for (const r of referrals) \{\
+    const daysAgo = (now.getTime() - r.createdAt.getTime()) / 86_400_000;\
+    const decay   = Math.exp(-DECAY_LAMBDA * daysAgo);\
+    const depth   = Math.min(r.depth, DEPTH_DISCOUNT.length - 1);\
+    const urgency = URGENCY_MULT[r.problemUrgency] ?? 1.0;\
+\
+    if (r.status === 'matched' || r.status === 'rewarded') \{\
+      score += decay * DEPTH_DISCOUNT[depth] * urgency * 1.0;\
+    \} else if (r.status === 'introduced') \{\
+      score += decay * DEPTH_DISCOUNT[depth] * 0.2;  // partial credit for warm intro\
+    \} else if (r.status === 'rejected') \{\
+      score -= decay * 0.15;                          // soft penalty for bad fit\
+    \}\
+  \}\
+\
+  return Math.max(0, Math.min(1, score / 10)); // 10 quality closes \uc0\u8594  ~1.0\
+\}\
+\
+// Combined score for connectors: 50% base + 50% credibility\
+export function connectorFinalScore(\
+  baseSignals: ReputationSignals,\
+  credibility: number,\
+  weights: WeightConfig = DEFAULT_WEIGHTS\
+): number \{\
+  const base = computeScore(\{ ...baseSignals, networkReach: credibility \}, weights);\
+  return Math.round(base * 0.5 + credibility * SCORE_SCALE * 0.5);\
+\}\
+\
+-- Materialised score on profiles (cache \'97 rebuilt from events)\
+ALTER TABLE profiles ADD COLUMN reputation_score  int  NOT NULL DEFAULT 0;\
+ALTER TABLE profiles ADD COLUMN reputation_tier   int  NOT NULL DEFAULT 0;  -- 0\'964\
+ALTER TABLE profiles ADD COLUMN score_updated_at  timestamptz;\
+\
+-- Immutable event log (source of truth)\
+CREATE TABLE reputation_events (\
+  id           uuid PRIMARY KEY DEFAULT uuid_generate_v4(),\
+  user_id      uuid NOT NULL REFERENCES users(id) ON DELETE CASCADE,\
+  event_type   text NOT NULL,   -- 'endorsement_received' | 'solution_accepted' | etc.\
+  delta        int  NOT NULL,   -- signed point change (may be 0 for recalcs)\
+  balance_after int NOT NULL,   -- score after this event\
+  source_type  text,            -- 'endorsement' | 'response' | 'referral'\
+  source_id    uuid,            -- FK to the triggering row\
+  metadata     jsonb NOT NULL DEFAULT '\{\}',\
+  created_at   timestamptz NOT NULL DEFAULT now()\
+);\
+\
+-- Endorsements (normalised \'97 not stored on profiles)\
+CREATE TABLE endorsements (\
+  id           uuid PRIMARY KEY DEFAULT uuid_generate_v4(),\
+  endorser_id  uuid NOT NULL REFERENCES users(id),\
+  endorsed_id  uuid NOT NULL REFERENCES users(id),\
+  tag_id       uuid NOT NULL REFERENCES tags(id),\
+  context_type text,   -- 'response' | 'problem' \'97 what prompted the endorsement\
+  context_id   uuid,\
+  weight       int NOT NULL DEFAULT 1,\
+  created_at   timestamptz NOT NULL DEFAULT now(),\
+  CONSTRAINT endorsements_no_self CHECK (endorser_id <> endorsed_id),\
+  CONSTRAINT endorsements_unique  UNIQUE (endorser_id, endorsed_id, tag_id, context_id)\
+);\
+\
+-- Indexes\
+CREATE INDEX idx_rep_events_user ON reputation_events(user_id, created_at DESC);\
+CREATE INDEX idx_rep_events_type ON reputation_events(event_type, created_at DESC);\
+CREATE INDEX idx_endorsements_endorsed ON endorsements(endorsed_id, tag_id);\
+\
+-- Recompute and cache score from raw event sum\
+CREATE OR REPLACE FUNCTION refresh_reputation_score(p_user_id uuid)\
+RETURNS void LANGUAGE plpgsql AS $$\
+DECLARE\
+  new_score int;\
+  new_tier  int;\
+BEGIN\
+  SELECT COALESCE(SUM(delta), 0)\
+  INTO new_score\
+  FROM reputation_events\
+  WHERE user_id = p_user_id;\
+\
+  new_score := GREATEST(0, new_score);\
+\
+  new_tier := CASE\
+    WHEN new_score >= 5000 THEN 4\
+    WHEN new_score >= 2000 THEN 3\
+    WHEN new_score >= 1000 THEN 2\
+    WHEN new_score >=  250 THEN 1\
+    ELSE 0\
+  END;\
+\
+  UPDATE profiles\
+  SET reputation_score  = new_score,\
+      reputation_tier   = new_tier,\
+      score_updated_at  = now()\
+  WHERE user_id = p_user_id;\
+END;\
+$$;\
+\
+// lib/reputation/guards.ts\
+\
+export async function validateEndorsement(\
+  endorserId: string,\
+  endorsedId: string,\
+  db: Database\
+): Promise<\{ valid: boolean; reason?: string \}> \{\
+\
+  // 1 \'97 No self-endorsement\
+  if (endorserId === endorsedId)\
+    return \{ valid: false, reason: 'self_endorsement' \};\
+\
+  // 2 \'97 Reciprocal ring detection (48-hour window)\
+  const reciprocal = await db.endorsements.findFirst(\{\
+    where: \{ endorser_id: endorsedId, endorsed_id: endorserId,\
+             created_at: \{ gte: new Date(Date.now() - 48 * 3_600_000) \} \}\
+  \});\
+  if (reciprocal)\
+    return \{ valid: false, reason: 'reciprocal_ring' \};\
+\
+  // 3 \'97 Velocity cap: max 5 outgoing endorsements per 7 days\
+  const recentCount = await db.endorsements.count(\{\
+    where: \{ endorser_id: endorserId,\
+             created_at: \{ gte: new Date(Date.now() - 7 * 86_400_000) \} \}\
+  \});\
+  if (recentCount >= 5)\
+    return \{ valid: false, reason: 'velocity_limit' \};\
+\
+  // 4 \'97 Account age gate: new accounts (<30 days) can't endorse\
+  const endorser = await db.users.findUnique(\{ where: \{ id: endorserId \} \});\
+  const accountAge = (Date.now() - endorser!.createdAt.getTime()) / 86_400_000;\
+  if (accountAge < 30)\
+    return \{ valid: false, reason: 'account_too_new' \};\
+\
+  return \{ valid: true \};\
+\}\
+\
+// lib/feed/ranking.ts\
+\
+export type Urgency = 'low' | 'medium' | 'high' | 'critical';\
+export type Status  = 'open' | 'matched' | 'in_progress' | 'resolved' | 'closed';\
+\
+export interface Problem \{\
+  id:          string;\
+  title:       string;\
+  description: string;\
+  tags:        string[];        // skill + industry tags\
+  urgency:     Urgency;\
+  status:      Status;\
+  authorId:    string;\
+  upvoteCount: number;\
+  responseCount: number;\
+  viewCount:   number;\
+  createdAt:   Date;\
+  lastActivityAt: Date;\
+\}\
+\
+export interface ViewerContext \{\
+  userId:     string;\
+  skills:     string[];         // powers personalised relevance signal\
+  industries: string[];\
+\}\
+\
+export interface FeedWeights \{\
+  recency:   number;   // 0.35\
+  relevance: number;   // 0.30\
+  activity:  number;   // 0.25\
+  urgency:   number;   // 0.10\
+\}\
+\
+export const DEFAULT_WEIGHTS: FeedWeights = \{\
+  recency: 0.35, relevance: 0.30, activity: 0.25, urgency: 0.10,\
+\};\
+\
+const URGENCY_SCORE: Record<Urgency, number> = \{\
+  critical: 1.00, high: 0.75, medium: 0.45, low: 0.15,\
+\};\
+\
+// Recency: half-life 48 hours \'97 problems older than a week are near zero\
+const RECENCY_LAMBDA = Math.log(2) / 48;\
+\
+function recencySignal(createdAt: Date, now = new Date()): number \{\
+  const hoursOld = (now.getTime() - createdAt.getTime()) / 3_600_000;\
+  return Math.exp(-RECENCY_LAMBDA * hoursOld);\
+\}\
+\
+// Activity: composite of engagement signals, log-compressed so viral posts don't dominate\
+function activitySignal(p: Problem): number \{\
+  const raw = p.upvoteCount * 0.5 + p.responseCount * 2 + p.viewCount * 0.05;\
+  return Math.min(1, raw / 60);  // 60 points \uc0\u8776  saturation\
+\}\
+\
+// Relevance: Jaccard similarity between viewer skills and problem tags\
+function relevanceSignal(p: Problem, viewer: ViewerContext): number \{\
+  if (!viewer.skills.length && !viewer.industries.length) return 0.5; // neutral for anonymous\
+  const viewerSet = new Set([...viewer.skills, ...viewer.industries].map(s => s.toLowerCase()));\
+  const problemSet = new Set(p.tags.map(t => t.toLowerCase()));\
+  let intersection = 0;\
+  for (const tag of problemSet) if (viewerSet.has(tag)) intersection++;\
+  const union = new Set([...viewerSet, ...problemSet]).size;\
+  return union === 0 ? 0 : intersection / union;\
+\}\
+\
+export function scoreProblems(\
+  problems: Problem[],\
+  viewer:   ViewerContext,\
+  weights:  FeedWeights = DEFAULT_WEIGHTS,\
+  now       = new Date(),\
+): Array<Problem & \{ score: number; boosted: boolean \}> \{\
+  return problems.map(p => \{\
+    const boosted = isStagnant(p, now);\
+    const boost   = boosted ? 0.20 : 0;\
+\
+    const raw =\
+      recencySignal(p.createdAt, now)     * weights.recency   +\
+      relevanceSignal(p, viewer)           * weights.relevance +\
+      activitySignal(p)                    * weights.activity  +\
+      (URGENCY_SCORE[p.urgency] ?? 0)      * weights.urgency;\
+\
+    return \{\
+      ...p,\
+      score:   Math.min(1, raw + boost),\
+      boosted,\
+    \};\
+  \}).sort((a, b) => b.score - a.score);\
+\}\
+\
+// lib/feed/filters.ts\
+\
+export interface FeedFilters \{\
+  industries?: string[];\
+  urgency?:    Urgency | 'all';\
+  status?:     Status  | 'all';\
+  query?:      string;          // keyword search\
+  sort?:       'ranked' | 'recent' | 'votes' | 'responses';\
+\}\
+\
+export interface FeedPage \{\
+  problems:   Array<Problem & \{ score: number; boosted: boolean \}>;\
+  nextCursor: string | null;\
+  total:      number;\
+\}\
+\
+export async function getFeed(\
+  viewer:  ViewerContext,\
+  filters: FeedFilters = \{\},\
+  cursor?: string,\
+  pageSize = 20,\
+  db: Database,\
+): Promise<FeedPage> \{\
+\
+  // 1 \'97 Fetch candidates from DB with lightweight pre-filter\
+  const candidates = await db.problems.findMany(\{\
+    where: \{\
+      status:  filters.status && filters.status !== 'all' ? filters.status : \{ not: 'closed' \},\
+      urgency: filters.urgency && filters.urgency !== 'all' ? filters.urgency : undefined,\
+      tags:    filters.industries?.length ? \{ hasSome: filters.industries \} : undefined,\
+      // Full-text search pushed to Postgres tsvector index\
+      ...(filters.query ? \{\
+        OR: [\
+          \{ title:       \{ search: filters.query \} \},\
+          \{ description: \{ search: filters.query \} \},\
+        ]\
+      \} : \{\}),\
+    \},\
+    // Fetch a generous candidate pool \'97 ranking happens in memory\
+    take: 200,\
+    orderBy: \{ created_at: 'desc' \},\
+  \});\
+\
+  // 2 \'97 Score and rank\
+  const scored = scoreProblems(candidates, viewer);\
+\
+  // 3 \'97 Cursor pagination on the sorted result\
+  const startIdx = cursor ? scored.findIndex(p => p.id === cursor) + 1 : 0;\
+  const page     = scored.slice(startIdx, startIdx + pageSize);\
+\
+  return \{\
+    problems:   page,\
+    nextCursor: page.length === pageSize ? page[page.length - 1].id : null,\
+    total:      scored.length,\
+  \};\
+\}\
+\
+// lib/feed/stagnation.ts\
+\
+const STAGNATION_HOURS    = 48;   // problem is "stale" after 2 days\
+const RESCUE_BOOST        = 0.20; // adds 20 points to score (0\'96100 scale)\
+const CRITICAL_THRESHOLD  = 12;   // critical problems stagnate after 12 hours\
+\
+export function isStagnant(p: Problem, now = new Date()): boolean \{\
+  if (p.status !== 'open') return false;\
+  const hoursOld   = (now.getTime() - p.createdAt.getTime()) / 3_600_000;\
+  const threshold  = p.urgency === 'critical' ? CRITICAL_THRESHOLD : STAGNATION_HOURS;\
+  return hoursOld > threshold && p.responseCount === 0;\
+\}\
+\
+// Newsletter digest: surface buried problems to a fresh audience\
+export async function buildWeeklyDigest(\
+  problems: Problem[],\
+  db: Database,\
+): Promise<Problem[]> \{\
+  const now      = new Date();\
+  const oneWeek  = 7 * 24 * 3_600_000;\
+\
+  // Find open problems posted 3\'967 days ago with no accepted solution\
+  return problems.filter(p =>\
+    p.status === 'open' &&\
+    now.getTime() - p.createdAt.getTime() > 3 * 24 * 3_600_000 &&\
+    now.getTime() - p.createdAt.getTime() < oneWeek &&\
+    p.responseCount < 3,\
+  ).sort((a, b) => b.upvoteCount - a.upvoteCount).slice(0, 10);\
+\}\
+\
+// Trending detection: velocity over 6h vs 24h baseline\
+export function isTrending(p: Problem, events: ActivityEvent[]): boolean \{\
+  const now    = Date.now();\
+  const recent = events.filter(e => now - e.ts < 6 * 3_600_000).length;\
+  const daily  = events.filter(e => now - e.ts < 24 * 3_600_000).length;\
+  const velocity = daily > 0 ? recent / (daily / 4) : 0;\
+  return velocity > 2.5 && recent >= 5;  // 2.5\'d7 expected rate + minimum activity floor\
+\}\
+\
+// lib/feed/actions.ts\
+\
+export async function postProblem(\
+  input: PostProblemInput,\
+  authorId: string,\
+  db: Database,\
+): Promise<Problem> \{\
+  const problem = await db.problems.create(\{\
+    data: \{\
+      ...input,\
+      author_id: authorId,\
+      status:    'open',\
+      upvote_count:   0,\
+      response_count: 0,\
+      view_count:     0,\
+    \},\
+  \});\
+  // Fire matching job asynchronously \'97 do not block the response\
+  await jobQueue.enqueue('match_problem', \{ problemId: problem.id \});\
+  await jobQueue.enqueue('notify_potential_solvers', \{ problemId: problem.id \});\
+  return problem;\
+\}\
+\
+export async function respondToProblem(\
+  problemId: string,\
+  responderId: string,\
+  type: 'solution' | 'interest' | 'question',\
+  body: string,\
+  db: Database,\
+): Promise<Response> \{\
+  const [response] = await db.$transaction([\
+    db.responses.create(\{\
+      data: \{ problem_id: problemId, responder_id: responderId, type, body, status: 'pending' \},\
+    \}),\
+    db.problems.update(\{\
+      where: \{ id: problemId \},\
+      data:  \{ response_count: \{ increment: 1 \}, last_activity_at: new Date() \},\
+    \}),\
+  ]);\
+  // Award activity rep to responder\
+  await awardReputation(responderId, 'response_posted', 10, db);\
+  return response;\
+\}\
+\
+export async function expressInterest(\
+  problemId: string,\
+  userId: string,\
+  db: Database,\
+): Promise<void> \{\
+  await db.problem_interests.upsert(\{\
+    where:  \{ problem_id_user_id: \{ problem_id: problemId, user_id: userId \} \},\
+    create: \{ problem_id: problemId, user_id: userId \},\
+    update: \{\},                                    // idempotent\
+  \});\
+  // Lightweight increment \'97 no full re-score needed\
+  await db.problems.update(\{\
+    where: \{ id: problemId \},\
+    data:  \{ view_count: \{ increment: 1 \} \},\
+  \});\
+\}\
+\
+}
